@@ -16,6 +16,7 @@ import (
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/provider"
 )
 
 // OpenCode finds magpie's models itself (chawyehsu on X, after
@@ -179,6 +180,18 @@ func openCodeModelList(block any) []gateway.OpenCodeModel {
 	return out
 }
 
+// Give OpenCode 2 the family it uses for Claude context limits. A routing
+// group's name says nothing about the model that will answer.
+func openCodeNativeList(block any) []gateway.OpenCodeModel {
+	list := openCodeModelList(openCodeNative(block))
+	for _, m := range list {
+		if !strings.HasPrefix(m.ID, provider.GroupPrefix) && provider.ClaudeModel(m.ID) {
+			m.Entry.(map[string]any)["family"] = "claude"
+		}
+	}
+	return list
+}
+
 func init() {
 	gateway.OpenCodeModels = func(client string, two bool, api string) (string, []gateway.OpenCodeModel) {
 		// each model's own is OpenCode 2's alone (opencode_protocol.go):
@@ -195,7 +208,7 @@ func init() {
 		}
 		block := magpieProviderJSONOn("opencode", agent, gateway.URL(), api)
 		if two {
-			block = openCodeNative(block)
+			return agent, openCodeNativeList(block)
 		}
 		return agent, openCodeModelList(block)
 	}
@@ -231,13 +244,13 @@ func openCodePluginWith(block, chamber any, shared bool) string {
 	}
 	m := map[string]any{
 		"baseURL": o["baseURL"], "apiKey": o["apiKey"], "api": api,
-		"v1": openCodeModelList(block), "v2": openCodeModelList(openCodeNative(block)),
+		"v1": openCodeModelList(block), "v2": openCodeNativeList(block),
 	}
 	if shared {
 		m["shared"] = true
 	}
 	if chamber != nil {
-		c := map[string]any{"v1": openCodeModelList(chamber), "v2": openCodeModelList(openCodeNative(chamber))}
+		c := map[string]any{"v1": openCodeModelList(chamber), "v2": openCodeNativeList(chamber)}
 		if !reflect.DeepEqual(c["v2"], m["v2"]) || !reflect.DeepEqual(c["v1"], m["v1"]) {
 			m["chamber"] = c
 		}

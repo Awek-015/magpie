@@ -277,7 +277,13 @@ func TestOpenCodePluginRuns(t *testing.T) {
 	}
 	home, _ := codexHome(t, "", "")
 	reasonCatalog(t)
-	src := openCodePluginFor(magpieProviderJSONAt("opencode", "opencode", "http://127.0.0.1:1"))
+	block := magpieProviderJSONAt("opencode", "opencode", "http://127.0.0.1:1").(map[string]any)
+	ms := block["models"].(orderedJSON)
+	for _, id := range []string{"relay/claude-opus-5.6", "group/claude-mix", "relay/kimi-k3.2-flash"} {
+		ms = append(ms, jsonPair{id, map[string]any{"name": id, "limit": map[string]any{"context": 1000000, "output": 128000}}})
+	}
+	block["models"] = ms
+	src := openCodePluginFor(block)
 	plugin := filepath.Join(home, "magpie-models.mjs")
 	if err := os.WriteFile(plugin, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
@@ -286,6 +292,7 @@ func TestOpenCodePluginRuns(t *testing.T) {
 		map[string]any{"id": "live/one", "entry": map[string]any{"name": "One", "limit": map[string]any{"context": 1000, "output": 100}, "variants": map[string]any{"high": map[string]any{"reasoningEffort": "high"}}}},
 	}}, "opencode2": map[string]any{"models": []any{
 		map[string]any{"id": "live/one", "entry": map[string]any{"name": "One", "limit": map[string]any{"context": 1000, "output": 100}, "variants": []any{}}},
+		map[string]any{"id": "live/claude-sonnet-5.6", "entry": map[string]any{"family": "claude", "limit": map[string]any{"context": 1000000, "output": 128000}}},
 	}}})
 	run := func(mode string) map[string]any {
 		t.Helper()
@@ -328,7 +335,21 @@ func TestOpenCodePluginRuns(t *testing.T) {
 	if vs, ok := get(r, "live/one", "variants").([]any); !ok || len(vs) != 0 {
 		t.Fatalf("OpenCode 2's variants: %v", r)
 	}
+	if n := get(r, "live/claude-sonnet-5.6", "limit", "context"); n != float64(410000) {
+		t.Errorf("OpenCode 2 missed the live Claude window: %v", n)
+	}
+	if n := get(run("v2-legacy-up"), "live/claude-sonnet-5.6", "limit", "context"); n != float64(1000000) {
+		t.Errorf("without provider transforms the gateway window should remain: %v", n)
+	}
 	r = run("v2-down")
+	if n := get(r, "relay/claude-opus-5.6", "limit", "context"); n != float64(410000) || get(r, "relay/claude-opus-5.6", "limit", "output") != float64(128000) {
+		t.Errorf("OpenCode 2 missed the offline Claude window: %v", r["relay/claude-opus-5.6"])
+	}
+	for _, id := range []string{"group/claude-mix", "relay/kimi-k3.2-flash"} {
+		if get(r, id, "limit", "context") != float64(1000000) {
+			t.Errorf("unexpected window for %s: %v", id, r[id])
+		}
+	}
 	if get(r, "think/deep", "name") == nil || get(r, "rsn/plan", "name") == nil {
 		t.Fatalf("OpenCode 2, magpie down: %v", r)
 	}

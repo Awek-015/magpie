@@ -50,9 +50,23 @@ if (mode.startsWith("v1")) {
       models[m] = cur
     },
   }
+  // OpenCode 2.6 reads provider definitions before external model transforms.
+  // Use a distinct cap to catch a plugin that copies a release's constant.
+  // At cold start the config has yet to register magpie.
+  const provider = { get: async () => undefined }
+  const seed = {}
+  if (!mode.includes("legacy")) {
+    provider.transform = async (cb) => {
+      cb({ models: editor, get: () => undefined, update: (_, fn) => fn(seed) })
+      if (Object.keys(models).length && seed.activation !== "disabled") throw new Error("plugin activated an absent provider")
+      for (const m of Object.values(models)) {
+        if (m.family?.startsWith("claude")) m.limit.context = Math.min(410000, m.limit.context)
+      }
+    }
+  }
   await mod.setup({
     model: { transform: async (cb) => { cb(editor); return { dispose() {} } } },
-    provider: { get: async () => ({ location: "test", data: { id: "magpie", settings: {} } }) },
+    provider,
   })
   console.log(JSON.stringify(models))
 }
