@@ -1,8 +1,8 @@
 // magpie: written by magpie; it is rewritten as magpie's models change and removed with magpie's provider
 //
 // Fills the models of magpie's provider from magpie itself as OpenCode
-// starts: OpenCode 1 through its config hook, OpenCode 2 through a model
-// transform. A model in opencode.json under magpie's provider is the
+// starts: OpenCode 1 through its config hook, OpenCode 2 through its provider
+// and model transforms. A model in opencode.json under magpie's provider is the
 // user's: its fields win over magpie's, and one magpie doesn't list stays.
 // With magpie not answering, the list magpie had when it wrote this file.
 const M = __MAGPIE__
@@ -72,6 +72,23 @@ export default {
       if (plain(info?.settings)) s = info.settings
     } catch {}
     const list = (await fetchList(s.baseURL ?? M.baseURL, s.apiKey ?? M.apiKey, "opencode2")) ?? FALLBACK.v2
+    // OpenCode 2.6 reads Claude's family and window from the provider
+    // before model transforms run. Seed the list in its original order.
+    // Older hosts without this hook still get limits below.
+    if (ctx.provider?.transform && list.some(({ entry }) => entry.family === "claude")) {
+      await ctx.provider.transform((ed) => {
+        if (!ed.models?.update || !ed.get || !ed.update) return
+        // Config enables the provider later. A leftover plugin alone must
+        // not bring magpie back after its provider has been removed.
+        if (!ed.get(ID)) ed.update(ID, (p) => { p.activation = "disabled" })
+        for (const { id, entry } of list)
+          ed.models.update(ID, id, (m) => {
+            if (entry.family !== "claude") return
+            m.family = entry.family
+            if (plain(entry.limit)) m.limit = { ...m.limit, ...entry.limit }
+          })
+      })
+    }
     await models.transform((ed) => {
       if (ed.provider?.get && !ed.provider.get(ID)) return
       for (const { id, entry } of list)
@@ -81,7 +98,9 @@ export default {
           // its variants below are in that package's words
           if (typeof entry.package === "string") m.package = entry.package
           if (plain(entry.capabilities)) m.capabilities = { ...m.capabilities, ...entry.capabilities }
-          if (plain(entry.limit)) m.limit = { ...m.limit, ...entry.limit }
+          // Keep the window OpenCode chose for a seeded Claude model.
+          if (plain(entry.limit) && !(entry.family === "claude" && m.family === "claude"))
+            m.limit = { ...m.limit, ...entry.limit }
           if (Array.isArray(entry.cost)) m.cost = structuredClone(entry.cost)
           m.variants = Array.isArray(entry.variants) ? structuredClone(entry.variants) : []
         })
